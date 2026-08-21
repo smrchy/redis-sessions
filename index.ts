@@ -1,5 +1,6 @@
 
 import _ from "lodash";
+import { randomInt } from "node:crypto";
 
 import { createClient } from "redis";
 
@@ -677,7 +678,7 @@ class RedisSessions <SessionData extends Record<string, string|boolean|number>> 
 		// Note we don't use Z as a valid character here
 		const possible = "ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyz0123456789";
 		for (let i = 0; i < 55; i++) {
-			t += possible.charAt(Math.floor(Math.random() * possible.length));
+			t += possible.charAt(randomInt(0, possible.length));
 		}
 
 		// add the current time in ms to the very end seperated by a Z
