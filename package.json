@@ -3,6 +3,7 @@
 	"description": "An advanced session store for Redis",
 	"version": "5.0.0",
 	"license": "MIT",
+	"type": "commonjs",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
 	"exports": {
@@ -13,8 +14,7 @@
 		"./package.json": "./package.json"
 	},
 	"files": [
-		"dist/index.js",
-		"dist/index.d.ts",
+		"dist",
 		"CHANGELOG.md"
 	],
 	"author": "P. Liess <smrchy+npm@gmail.com>",
@@ -22,26 +22,33 @@
 		"node": ">=22"
 	},
 	"scripts": {
-		"clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-		"prebuild": "npm run clean",
-		"build": "tsc -p .",
-		"typecheck": "tsc --noEmit -p .",
+		"clean": "node -e \"for (const d of ['dist', 'dist-test']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
+		"prebuild": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+		"build": "tsc -p tsconfig.json",
+		"prebuild:test": "node -e \"require('node:fs').rmSync('dist-test', { recursive: true, force: true })\"",
+		"build:test": "tsc -p tsconfig.test.json",
+		"typecheck": "tsc --noEmit -p tsconfig.test.json",
 		"lint": "biome check .",
 		"format": "biome check --write .",
-		"pretest": "npm run build",
-		"test": "node --test --test-concurrency=1 --test-reporter=spec dist/test/test.js dist/test/fixes.js",
-		"prepublishOnly": "npm run lint && npm test",
+		"pretest": "npm run build:test",
+		"test": "node --test --test-reporter=spec \"dist-test/test/**/*.test.js\"",
+		"precoverage": "npm run build:test",
+		"coverage": "node --test --enable-source-maps --experimental-test-coverage --test-coverage-include=\"**/src/**\" --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=90 \"dist-test/test/**/*.test.js\"",
+		"check:package": "npm run build && publint && attw --pack . --ignore-rules missing-export-equals",
+		"prepublishOnly": "npm run lint && npm test && npm run check:package",
 		"preversion": "npm run lint && npm run typecheck",
-		"postversion": "echo 'IMPORTANT: Run `git push && git push --tags` to push created version to repo and `npm publish` to publish to npm'",
-		"watch": "tsc -w -p ."
+		"postversion": "echo 'Next: git push && git push --tags. The tag starts the release workflow, which publishes to npm (trusted publishing must be set up on npmjs.com).'",
+		"watch": "tsc -w -p tsconfig.json"
 	},
 	"dependencies": {
 		"lru-cache": "^11.5.4",
 		"redis": "^6.4.0"
 	},
 	"devDependencies": {
+		"@arethetypeswrong/cli": "^0.18.5",
 		"@biomejs/biome": "^2.6.9",
 		"@types/node": "^22.20.7",
+		"publint": "^0.3.25",
 		"typescript": "^7.0.2"
 	},
 	"keywords": [

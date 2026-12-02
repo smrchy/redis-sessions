@@ -4,17 +4,49 @@ on:
   push:
     branches: [master, develop]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: node ${{ matrix.node }} / ${{ matrix.redis }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
+        redis: ["redis:8"]
+        include:
+          - node: 24
+            redis: "redis:7.4"
+          - node: 24
+            redis: "valkey/valkey:8"
+    services:
+      redis:
+        image: ${{ matrix.redis }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping || valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
+  coverage-and-outage:
+    name: coverage, outage test, package check
+    runs-on: ubuntu-latest
     services:
       redis:
         image: redis:8
@@ -29,8 +61,16 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: npm
+      # redis-server binary for the outage test (it starts its own server on a free port).
+      # The system service is stopped, because the service container already uses port 6379.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq redis-server
+          sudo systemctl stop redis-server || true
       - run: npm ci
-      - run: npm run lint
-      - run: npm test
+      - run: npm run coverage
+        env:
+          REQUIRE_REDIS_SERVER: "1"
+      - run: npm run check:package

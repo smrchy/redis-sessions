@@ -6,16 +6,20 @@
 		"types": ["node"],
 		"module": "nodenext",
 		"moduleResolution": "nodenext",
-		"rootDir": ".",
-		"outDir": "./dist",
+		"rootDir": "src",
+		"outDir": "dist",
 		"declaration": true,
+		"isolatedDeclarations": true,
 		"strict": true,
+		"exactOptionalPropertyTypes": true,
+		"noUncheckedIndexedAccess": true,
 		"noImplicitOverride": true,
 		"noFallthroughCasesInSwitch": true,
+		"erasableSyntaxOnly": true,
 		"isolatedModules": true,
 		"esModuleInterop": true,
 		"forceConsistentCasingInFileNames": true,
 		"skipLibCheck": true
 	},
-	"include": ["index.ts", "test/**/*.ts"]
+	"include": ["src/**/*.ts"]
 }

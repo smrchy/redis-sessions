@@ -1,6 +1,18 @@
 # CHANGELOG
 
-## Unreleased (planned: 5.0.0)
+## Unreleased (planned: 5.1.0)
+
+Base work for the next versions. No change in behavior.
+
+* The source code is split into modules under `src/`. The npm package contains the compiled modules in `dist/`. The entry point and all import forms stay the same.
+* Stricter TypeScript settings (`isolatedDeclarations`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`).
+* The option types accept `undefined` explicitly (`ttl?: number | undefined`). This helps projects that use `exactOptionalPropertyTypes`.
+* New exported types: `SessionDataShape`, `SessionValue`, `SetData`.
+* Tests: each test uses its own data, a test clock replaces the real waits (the suite runs in about 1.5 s instead of 18 s), and a new outage test stops and starts a real `redis-server`.
+* CI: coverage minimum, outage test, Redis 7.4 and Valkey 8, `publint` and `@arethetypeswrong/cli`.
+* Release workflow: a pushed version tag publishes to npm with trusted publishing and provenance.
+
+## 5.0.0
 
 Dependency and tooling refresh, plus fixes from a code review (`_docs/ai/20261202_code review.md`).
 The public API and the Redis data format do not change. Version 4.0.0 and this version can use the same Redis at the same time.

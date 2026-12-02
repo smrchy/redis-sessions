@@ -264,7 +264,7 @@ Status on 2026-12-02 (working tree, not committed). Section 11 gives the details
 
 | ID | Finding |
 |---|---|
-| T1 | (Partly fixed: no forced exit anymore.) One file with shared state. The tests depend on their order. Real waits (`setTimeout`) make the suite take approx. 20 s. `process.exit(0)` in `after` hides open handles (see H4). |
+| T1 | (Fixed in 5.1: independent tests in `test/api.test.ts`, test clock instead of real waits, about 1.5 s.) One file with shared state. The tests depend on their order. Real waits (`setTimeout`) make the suite take approx. 20 s. `process.exit(0)` in `after` hides open handles (see H4). |
 | T2 | (Fixed: namespace `rstest`.) The tests use the default Redis database and the default namespace `rs`, and run `killall` on the apps `test` and `TEST`. On a developer machine this can delete real data. |
 | T3 | (Fixed: `assert.rejects`.) Two negative tests (`test/test.ts:220–238`) do not have `throw new Error("Test Failed")` in the `try` block. They pass also when `create()` does not throw. |
 | T4 | (Fixed except `ttl: 0`: see `test/fixes.ts`.) No tests for: `_wipe`, `killsoid` with cache, `set` on `no_resave` sessions, `id` with `:`, `quit()` with cache, `options.socket`, connection errors, `ttl: 0`. Each confirmed defect in this review has no test. |

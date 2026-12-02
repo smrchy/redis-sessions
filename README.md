@@ -422,11 +422,14 @@ await rs.quit();
 
 ## Tests
 
-The tests need a Redis server on `127.0.0.1:6379`. They use the namespaces `rstest` and `rstestfix` and do not touch other keys.
+The tests need a Redis server on `127.0.0.1:6379`. They use the namespaces `rstest` and `rstestfix` and do not touch other keys. The outage test starts its own `redis-server` on a free port; it is skipped if `redis-server` is not installed.
 
 ```bash
-npm test        # builds to dist/ and runs the tests with node:test
-npm run lint    # Biome lint and format check
+npm test              # builds to dist-test/ and runs the tests with node:test
+npm run coverage      # tests with a coverage report and minimum values
+npm run lint          # Biome lint and format check
+npm run typecheck     # TypeScript check of sources and tests
+npm run check:package # publint and arethetypeswrong on the built package
 ```
 
 ## TypeScript pitfalls

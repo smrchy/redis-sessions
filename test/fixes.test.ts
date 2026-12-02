@@ -6,17 +6,17 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { createClient } from "redis";
-import RedisSessions, { RedisSessionsError } from "../index";
+import RedisSessions, { RedisSessionsError } from "../src/index";
+import { createToken } from "../src/session";
 
 type Data = Record<string, string | number | boolean>;
 
 // Access to private members for white-box checks
 type Internals = {
 	_wipe: () => Promise<void>;
-	_createToken: () => string;
 	redis: { multi: (...args: unknown[]) => unknown; isOpen: boolean; options?: { socket?: { host?: string; port?: number } } };
 	redissub: { isOpen: boolean } | null;
-	sessionCache: { getRemainingTTL: (key: string) => number; has: (key: string) => boolean; size: number } | null;
+	cache: { getRemainingTTL: (key: string) => number; has: (key: string) => boolean; size: number } | null;
 	wiperInterval: { hasRef: () => boolean } | null;
 };
 function internals(rs: RedisSessions<Data>): Internals {
@@ -85,10 +85,9 @@ describe("Code review fixes", () => {
 
 	describe("C2: tokens", () => {
 		it("keeps the token format: 55 chars, Z, time in base 36 (64 chars)", () => {
-			const rs = instance();
 			const tokens = new Set<string>();
 			for (let i = 0; i < 1000; i++) {
-				const token = internals(rs)._createToken();
+				const token = createToken();
 				assert.match(token, /^[A-Ya-z\d]{55}Z[\da-z]{8}$/);
 				tokens.add(token);
 			}
@@ -137,12 +136,12 @@ describe("Code review fixes", () => {
 			const rs = instance({ cachetime: 10 });
 			const { token } = await rs.create({ app, id: "quitter", ip: "127.0.0.1" });
 			await rs.get({ app, token });
-			assert.equal(internals(rs).sessionCache?.size, 1);
+			assert.equal(internals(rs).cache?.size, 1);
 			await rs.kill({ app, token });
 			await rs.quit();
 			assert.equal(internals(rs).redis.isOpen, false);
 			assert.equal(internals(rs).redissub?.isOpen, false);
-			assert.equal(internals(rs).sessionCache?.size, 0);
+			assert.equal(internals(rs).cache?.size, 0);
 		});
 	});
 
@@ -192,6 +191,10 @@ describe("Code review fixes", () => {
 			assert.equal(await rs.ping(), "PONG");
 			assert.deepEqual(options, { socket: { host: "localhost", port: 6379 } });
 		});
+		it("options.url wins over host and port (compatibility)", async () => {
+			const rs = instance({ host: "10.255.255.1", port: 7000, options: { url: "redis://127.0.0.1:6379" } });
+			assert.equal(await rs.ping(), "PONG");
+		});
 		it("host and port options still win over options.socket (compatibility)", () => {
 			const rs = instance({ host: "127.0.0.1", port: 6379, options: { socket: { host: "localhost", port: 6390 } } });
 			assert.equal(internals(rs).redis.options?.socket?.host, "127.0.0.1");
@@ -213,7 +216,7 @@ describe("Code review fixes", () => {
 			const rs = instance({ cachetime: 60 });
 			const { token } = await rs.create({ app, id: "cache2", ip: "127.0.0.1", ttl: 10 });
 			await rs.get({ app, token });
-			const remaining = internals(rs).sessionCache?.getRemainingTTL(`${app}:${token}`) ?? 0;
+			const remaining = internals(rs).cache?.getRemainingTTL(`${app}:${token}`) ?? 0;
 			assert.ok(remaining > 0 && remaining <= 5000, `remaining cache time ${remaining} ms`);
 		});
 	});
@@ -229,7 +232,7 @@ describe("Code review fixes", () => {
 			assert.deepEqual(left, []);
 			const leftInApp = (await raw.zRange(`${ns}${app}:_sessions`, 0, -1)).filter((member) => member.includes(":wipe_"));
 			assert.deepEqual(leftInApp, []);
-			assert.equal(await raw.exists(`${ns}${app}:${tokens[0].token}`), 0);
+			assert.equal(await raw.exists(`${ns}${app}:${tokens[0]?.token}`), 0);
 		});
 	});
 
@@ -241,7 +244,7 @@ describe("Code review fixes", () => {
 				created.push(await rs.create({ app, id: "multi", ip: "127.0.0.1" }));
 			}
 			// One session hash is already gone
-			await raw.del(`${ns}${app}:${created[0].token}`);
+			await raw.del(`${ns}${app}:${created[0]?.token}`);
 			const resp = await rs.killsoid({ app, id: "multi" });
 			assert.equal(resp.kill, 2);
 		});
@@ -249,7 +252,7 @@ describe("Code review fixes", () => {
 
 	describe("M10: module format", () => {
 		it("require() gives the class, .default too", () => {
-			const loaded = require("../index") as { default: unknown };
+			const loaded = require("../src/index") as { default: unknown };
 			assert.equal(typeof loaded, "function");
 			assert.equal(loaded.default, loaded);
 			assert.equal(loaded, RedisSessions);
@@ -263,7 +266,7 @@ describe("Code review fixes", () => {
 			Date.now = () => 36 ** 8 + 1000;
 			let token: string;
 			try {
-				token = internals(rs)._createToken();
+				token = createToken();
 			} finally {
 				Date.now = realNow;
 			}
@@ -287,7 +290,7 @@ describe("Code review fixes", () => {
 			assert.match(err.stack ?? "", /^missingParameter: No token supplied\n/);
 		});
 		it("is a named export for require() and import", async () => {
-			const loaded = require("../index") as { RedisSessionsError: unknown };
+			const loaded = require("../src/index") as { RedisSessionsError: unknown };
 			assert.equal(loaded.RedisSessionsError, RedisSessionsError);
 		});
 	});
@@ -319,10 +322,10 @@ describe("Code review fixes", () => {
 			} finally {
 				client.hmGet = original;
 			}
-			assert.equal(internals(rs).sessionCache?.has(`${app}:${token}`), false);
+			assert.equal(internals(rs).cache?.has(`${app}:${token}`), false);
 			// Without a race, the next read is cached as before
 			await rs.get({ app, token });
-			assert.equal(internals(rs).sessionCache?.has(`${app}:${token}`), true);
+			assert.equal(internals(rs).cache?.has(`${app}:${token}`), true);
 		});
 	});
 

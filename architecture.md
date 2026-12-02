@@ -21,15 +21,28 @@ The data model in Redis is simple and documented. Other platforms (Python, PHP, 
 
 | Path | Content |
 |---|---|
-| `index.ts` | The complete library: class `RedisSessions`, types, helpers. One file. |
-| `test/test.ts` | Integration tests (`node:test`). They need a running Redis. |
-| `dist/` | Build output (`tsc`). Not in Git. Only `dist/index.js` and `dist/index.d.ts` go into the npm package. |
-| `_docs/redis_data_structure.md` | Short description of the Redis keys. |
-| `_docs/migration_v3_to_v4.md` | Migration guide from callbacks (v3) to promises (v4). |
-| `_docs/ai/` | AI-assisted reviews and analyses. |
+| `src/index.ts` | Class `RedisSessions`: connections, public methods, Redis commands, wiper. Public exports and the CommonJS interop. |
+| `src/types.ts` | Public types: `RedisSessionsOptions`, `Session`, `SetData`, `SessionDataShape`, `SessionValue`. |
+| `src/errors.ts` | `RedisSessionsError` and the error messages. |
+| `src/validation.ts` | Input validation (regexes, `ttl`, `deltaTime`, `d`). |
+| `src/session.ts` | Session hash fields, `prepareSession` (Redis reply → session object, expiry check), `createToken`. |
+| `src/cache.ts` | `SessionCache`: LRU cache with copies, entry time limit and protection against stale reads. |
+| `src/client.ts` | node-redis client options, create and close a client. |
+| `src/util.ts` | Small helpers (`omitKeys`, `splitAtFirstColon`, `now`). |
+| `test/api.test.ts` | API tests. Each test uses its own app, so the tests do not depend on each other. Test clock instead of real waits. |
+| `test/fixes.test.ts` | Regression tests for the findings of the code review. |
+| `test/outage.test.ts` | Starts its own `redis-server`, stops it while the app runs and starts it again. |
+| `test/helpers.ts` | Test clock, unique app names, Redis cleanup. |
+| `dist/` | Build output of `src/` (`tsc -p tsconfig.json`). Not in Git. Goes into the npm package. |
+| `dist-test/` | Build output of `src/` and `test/` for the tests, with source maps. Not in Git. |
+| `_docs/redis_data_structure.md` | Description of the Redis keys. |
+| `_docs/migration_*.md` | Migration guides (v3 → v4, v4 → v5). |
+| `_docs/ai/` | AI-assisted reviews, analyses and plans. |
 | `biome.json` | Lint and format rules (Biome 2). |
-| `tsconfig.json` | TypeScript configuration (CommonJS output, ES2023). |
-| `.github/workflows/test.yml` | CI: lint and tests on Node 22, 24 and 26 with Redis 8. |
+| `tsconfig.json` | Build of `src/`: CommonJS output, ES2023, strict options incl. `isolatedDeclarations`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`. |
+| `tsconfig.test.json` | Build of `src/` and `test/` into `dist-test/`. |
+| `.github/workflows/test.yml` | CI: lint, type check and tests on Node 22/24/26 with Redis 8, plus Redis 7.4 and Valkey 8. Coverage, outage test and package check. |
+| `.github/workflows/release.yml` | Publishes to npm when a tag `v*` is pushed (trusted publishing, provenance). |
 
 ## 3. Runtime components
 
@@ -260,14 +273,16 @@ Validation errors are `RedisSessionsError` objects (extends `Error`). `name` and
 
 | Task | Command | Tool |
 |---|---|---|
-| Build | `npm run build` | TypeScript 7 (`tsc`), output in `dist/` (cleaned first) |
-| Type check | `npm run typecheck` | `tsc --noEmit` |
+| Build | `npm run build` | TypeScript 7 (`tsc -p tsconfig.json`), output in `dist/` (cleaned first) |
+| Type check | `npm run typecheck` | `tsc --noEmit -p tsconfig.test.json` (sources and tests) |
 | Lint and format check | `npm run lint` | Biome 2 |
 | Format | `npm run format` | Biome 2 |
-| Test | `npm test` | Builds, then `node --test` on `dist/test/test.js` (API tests, namespace `rstest`) and `dist/test/fixes.js` (regression tests for the code review, namespace `rstestfix`). Needs Redis on `127.0.0.1:6379`. |
-| Publish | `npm publish` | `prepublishOnly` runs lint and tests (with build). |
+| Test | `npm test` | Builds `dist-test/`, then `node --test` on `dist-test/test/**/*.test.js`. The test files run in parallel (namespaces `rstest` and `rstestfix`, own server for the outage test). Needs Redis on `127.0.0.1:6379`. The outage test is skipped without `redis-server`, except with `REQUIRE_REDIS_SERVER=1`. |
+| Coverage | `npm run coverage` | Node test coverage on the TS sources (source maps). Minimum: 95 % lines, 90 % branches, 90 % functions. |
+| Package check | `npm run check:package` | Builds `dist/`, then `publint` and `attw`. attw ignores `missing-export-equals` until 6.0 (ESM-only). |
+| Publish | Push a tag `v*` | `release.yml`: tests, then `npm publish --provenance` with trusted publishing. `prepublishOnly` runs lint, tests and the package check (also for a manual `npm publish`). |
 
-Runtime: Node.js 22 or later (`engines`). Development: Node 24 (`.nvmrc`). CI: Node 22, 24, 26.
+Runtime: Node.js 22 or later (`engines`). Development: Node 24 (`.nvmrc`). CI: Node 22, 24, 26 with Redis 8; Node 24 with Redis 7.4 and Valkey 8.
 
 Runtime dependencies: `redis` (node-redis 6) and `lru-cache` 11.
 
