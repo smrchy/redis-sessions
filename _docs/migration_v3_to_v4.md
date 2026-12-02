@@ -28,13 +28,13 @@ rs.create({
 
 ### Usage with async/await
 
-```javascript
+```typescript
 import RedisSessions from "redis-sessions"
-rs = new RedisSessions<{
+const rs = new RedisSessions<{
   foo: string;
-  unread_msg?: number;
-  last_action?: "/read/news",
-  birthday?: "2013-08-13"
+  unread_msgs?: number;
+  last_action?: string;
+  birthday?: string;
 }>();
 
 (async () =>{
@@ -54,18 +54,18 @@ rs = new RedisSessions<{
 	} catch (err){
 		// catch errors here - e.g. invalid options or redis errors
 	}
-});
+})();
 ```
 
 ### Usage with `.then()`/`.catch()`
 
-```javascript
+```typescript
 import RedisSessions from "redis-sessions"
-rs = new RedisSessions<{
+const rs = new RedisSessions<{
   foo: string;
-  unread_msg?: number;
-  last_action?: "/read/news",
-  birthday?: "2013-08-13"
+  unread_msgs?: number;
+  last_action?: string;
+  birthday?: string;
 }>();
 
 rs.create({

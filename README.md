@@ -4,20 +4,61 @@
 
 This is a Node.js module to keep sessions in a Redis datastore and add some useful methods.
 
-The main purpose of this module is to generalize sessions across application server platforms. We use nginx reverse proxy to route parts of a website to a Node.js server and other parts could be Python, Ruby, .net, PHP, Coldfusion or Java servers. You can then use [rest-sessions](https://github.com/smrchy/rest-sessions) (incompatible with version 4.0.0) to access the same sessions on all app servers via a simple REST interface.
+The main purpose of this module is to generalize sessions across application server platforms. We use nginx reverse proxy to route parts of a website to a Node.js server and other parts could be Python, Ruby, .net, PHP, Coldfusion or Java servers. All servers can use the same sessions, because the [Redis data structure](./_docs/redis_data_structure.md) is simple and documented.
 
-If you use Express check out [Connect-Redis-Sessions](https://www.npmjs.com/package/connect-redis-sessions) (incompatible with version 4.0.0) for a ready to use middleware.
+## Upgrade notes
 
-## !!! BREAKING CHANGES VERSION 4.0 !!!
-
-Due to a change from callbacks to async/await, version 4.0.0 is incompatible with version 3.x or lower.  
-[Migration-Guide](./_docs/migration_v3_to_v4.md).  
-
-connect-redis-sessions and rest-sessions are both incompatible with version 4.0.0.
+* **4.x → 5.0:** the API does not change. Node.js 22 or later is necessary, and the `options` parameter uses the types of node-redis 6. Version 4.x and 5.0 can use the same Redis at the same time. See the [migration guide](./_docs/migration_v4_to_v5.md).
+* **3.x → 4.0:** callbacks were replaced by promises (async/await). See the [migration guide](./_docs/migration_v3_to_v4.md).
 
 ## Installation
 
 `npm install redis-sessions`
+
+Requirements: Node.js 22 or later and a Redis server.
+
+### Import
+
+All these forms give the `RedisSessions` class:
+
+```javascript
+// TypeScript, a bundler, or a plain Node.js ES module
+import RedisSessions from "redis-sessions";
+
+// CommonJS
+const RedisSessions = require("redis-sessions");
+
+// The 4.0.0 form still works
+const RedisSessions = require("redis-sessions").default;
+```
+
+### Redis connection errors
+
+`RedisSessions` is an `EventEmitter`. Errors of the Redis connections and of the cleanup of expired sessions go to the `error` event. The connection is opened again automatically.
+
+```javascript
+rs.on("error", (err) => {
+  console.error("redis-sessions:", err.message);
+});
+```
+
+If no `error` listener is attached, the errors are ignored. They do not stop the process. Calls that are made while Redis is not reachable wait until the connection is back.
+
+### Validation errors
+
+Invalid parameters reject the promise with a `RedisSessionsError` (extends `Error`). `name` and `code` are `missingParameter`, `invalidFormat` or `invalidValue`.
+
+```javascript
+import RedisSessions, { RedisSessionsError } from "redis-sessions";
+
+try {
+  await rs.get({ app: rsapp, token: "invalid" });
+} catch (err) {
+  if (err instanceof RedisSessionsError) {
+    console.log(err.code, err.message); // "invalidFormat" "Invalid token format"
+  }
+}
+```
 
 ## Basics
 
@@ -30,7 +71,7 @@ connect-redis-sessions and rest-sessions are both incompatible with version 4.0.
 
 ## Additional methods
 
-* `activity`: Get the amount of active sessions of an app within the last *n* seconds.
+* `activity`: Get the number of active users (unique ids) of an app within the last *n* seconds.
 * `soid`: Get all sessions of a single id.
 * `killsoid`: Kill all sessions that belong to a single id. E.g. log out user123 on all devices.
 * `soapp`: Get an array of all sessions of an app which were active within the last *n* seconds.
@@ -38,11 +79,11 @@ connect-redis-sessions and rest-sessions are both incompatible with version 4.0.
 
 ## Performance
 
-With Redis running on the same machine as the test script (run via `npm test`) on a 2018 MacBook Pro:
+Measured with Redis 8.8 on the same machine (Apple M5 Max, Node.js 24, 2026-12). Median of 6 runs, all requests sent in parallel:
 
-* Creates 1000 sessions in around 140ms.
-* Gets those 1000 sessions and validates them in around 90ms.
-* Removes those 1000 sessions in 15ms.
+* Creates 1000 sessions in around 22 ms.
+* Gets those 1000 sessions in around 11 ms (around 2 ms from the cache).
+* Removes those 1000 sessions with `killall` in around 5 ms.
 
 ## Cache (optional setting)
 
@@ -51,44 +92,43 @@ When you enable caching you can speed up session lookups by a lot. Consider the 
 
 ### How does the cache work
 
-* The reply to the `get()` method will be cached for the time specified in the `cachetime` option.
-* Every `set()` or `kill*` method will flush the cache.
-* The `idle` and `r` keys that will be returned will not change for cached sessions. 
+* The reply to the `get()` method will be cached for the time specified in the `cachetime` option, but for max. half of the remaining session `ttl`. A session that is in use is then extended in Redis before it expires.
+* Every `set()` or `kill*` method removes the changed sessions from the cache of all instances (Redis pub/sub).
+* The `idle` and `r` keys that will be returned will not change for cached sessions.
+* `get()` returns a copy of the cached session. A change of the returned object does not change the cache.
 
 ### What would be a good value for the `cachetime` option?
 
 If your sessions last for 24h and the average user-session is 20m. You might as well set the `cachetime` to around 30m.
 Consider the size of your session object that has to be kept in memory. Setting the `cachetime` lower is ok. Because after all it just takes a quick Redis request to fill your cache again.
 
-## Use via REST (This is currently not compatible with the latest version)
-
-See [rest-sessions](https://github.com/smrchy/rest-sessions) (incompatible with version 4.0.0).
-
 ## Use in Node.js
 
 ### Initialize redis-sessions
 
-```javascript
-import RedisSessions from "redis-sessions"
+```typescript
+import RedisSessions from "redis-sessions";
 //
-// Parameters for RedisSession:
+// Parameters for RedisSessions:
 //
-// e.g. rs = new RedisSession({host:"192.168.0.20"});
+// e.g. const rs = new RedisSessions({ host: "192.168.0.20" });
 //
 // `port`: *optional* Default: `6379`. The Redis port.
 // `host`, *optional* Default: `127.0.0.1`. The Redis host.
 // `options`, *optional* Default: {}. Additional options. See: https://github.com/redis/node-redis/blob/master/docs/client-configuration.md
+//    `options.url` wins over `host`/`port`. `options.socket.host`/`port` are used when `host`/`port` are not given.
 // `namespace`: *optional* Default: `rs`. The namespace prefix for all Redis keys used by this module.
-// `wipe`: *optional* Default: `600`. The interval in seconds after which expired sessions are wiped. Only values `0` or greater than `10` allowed. Set to `0` to disable.
+// `wipe`: *optional* Default: `600`. The interval in seconds after which expired sessions are wiped. Values below `10` are set to `10`. Set to `0` to disable.
+// `cachetime` (Number) *optional* Default: `0`. Number of seconds to cache sessions in memory. `0` = no cache.
 // `cachemax` (Number) *optional* Default: `5000`. Maximum number of sessions stored in the cache.
-rs = new RedisSessions<{
+const rs = new RedisSessions<{
   foo: string;
-  unread_msg?: number;
+  unread_msgs?: number;
   last_action?: string;
   birthday?: string;
 }>();
 
-rsapp = "myapp";
+const rsapp = "myapp";
 ```
 
 ### Create a session
@@ -96,10 +136,10 @@ rsapp = "myapp";
 Parameters:
 
 * `app` (String) The app id (namespace) for this session.
-* `id` (String) The user id of this user. Note: There can be multiple sessions for the same user id. If the user uses multiple client devices.
-* `ip` (String) IP address of the user. This is used to show all ips from which the user is logged in.
-* `ttl` (Number) *optional* The "Time-To-Live" for the session in seconds. Default: 7200.
-* `d` (Object) *optional* Additional data to set for this sessions. (see the "set" method). Default: `{}`
+* `id` (String) The user id of this user. 1 or more characters, no line breaks. Note: There can be multiple sessions for the same user id, for example if the user uses multiple client devices.
+* `ip` (String) IP address of the user, 1–39 characters. This is used to show all ips from which the user is logged in.
+* `ttl` (Number) *optional* The "Time-To-Live" for the session in seconds, 10 or more. Default: 7200.
+* `d` (Object) *optional* Additional data to set for this session (see the "set" method). Default: no data.
 * `no_resave` (Boolean) *optional* If set to `true` the session will not be refreshed on session use. Instead it will run out exactly after the defined `ttl`. Default: `false`
 
 ```javascript
@@ -124,8 +164,7 @@ const resp = await rs.create({
 Notes:
 
 * You might want to store this token in a cookie / localStorage / sessionStorage.
-* If you use Express check out [Connect-Redis-Sessions](https://www.npmjs.com/package/connect-redis-sessions) (Currently incompatible with version 4.0.0).
-* As long as the `ttl` isn't reached this token can be used to get the session object for this user.
+* As long as the `ttl` is not reached this token can be used to get the session object for this user.
 * Remember that a user (`user1001` in this case) might have other sessions.  
 * If you want to limit the number of sessions a user might have you can use the `soid` (sessions of id) method to find other sessions of this user or the `killsoid` (Kill sessions of id) method to kill his other sessions first.
 
@@ -200,7 +239,7 @@ const resp = await rs.set({
   app: rsapp,
   token: "r30kKwv3sA6ExrJ9OmLSm4Wo3nt9MQA1yG94wn6ByFbNrVWhcwAyOM7Zhfxqh8fe",
   d: {
-      "unread_msgs": null
+      "unread_msgs": null,
       "last_action": "/read/msg/2121"
   }});
   /*
@@ -242,8 +281,8 @@ Note: If `{kill: 0}` is returned the session was not found.
 
 ### Activity
 
-Query the amount of active session within the last 10 minutes (600 seconds).
-Note: Multiple sessions from the same user id will be counted as one.
+Query the number of active users within the last 10 minutes (600 seconds).
+Note: Multiple sessions from the same user id are counted as one.
 
 ```javascript
 
@@ -260,7 +299,7 @@ const resp = await rs.activity({
 
 ### Sessions of App
 
-Get all sessions of an app there were active within the last 10 minutes (600 seconds).
+Get all sessions of an app that were active within the last 10 minutes (600 seconds). Note: this can return a lot of data.
 
 ```javascript
 
@@ -296,7 +335,7 @@ const resp = await rs.soapp({
 
 ### Sessions of Id
 
-Get all sessions within an app that belong to a single id. This would be all sessions of a single user in case he is logged in on different browsers / devices.
+Get all sessions within an app that belong to a single id. This would be all sessions of a single user who is logged in on different browsers / devices.
 
 ```javascript
 
@@ -336,7 +375,7 @@ Kill all sessions of an id within an app:
 
 ```javascript
 
-const resp = rs.killsoid({app: rsapp, id: 'bulkuser_999'});
+const resp = await rs.killsoid({app: rsapp, id: 'bulkuser_999'});
   /*
   resp contains the result:
 
@@ -360,7 +399,7 @@ const resp = await rs.killall({app: rsapp});
 
 ### Ping
 
-Ping the redis server
+Ping the Redis server
 
 ```javascript
 
@@ -372,16 +411,30 @@ const resp = await rs.ping();
   */
 ```
 
+### Quit
+
+Close the Redis connections, stop the cleanup of expired sessions and clear the cache. Call it at the end of a short run, for example in AWS Lambda. After `quit()` the Node.js process can stop.
+
+```javascript
+
+await rs.quit();
+```
+
 ## Tests
 
-Before running Test you need to build the js files (npm run build) and have a redis server running.
+The tests need a Redis server on `127.0.0.1:6379`. They use the namespaces `rstest` and `rstestfix` and do not touch other keys.
 
-## Typescript Pitfalls !!!
+```bash
+npm test        # builds to dist/ and runs the tests with node:test
+npm run lint    # Biome lint and format check
+```
 
-* If you do not specify a d object in `create` and only partially set it using the `set` function, be aware that `get` may return a session with a defined d object that is missing properties of the supplied type.
-* The `set` function only lets you delete optional keys.
-* If you use an Record<string,...> as the Generic Type you wont be able to delete properties with the `set` function. If you don`t have an more defined data type use the any type and cast your returned objects.
-* If you define your type as an empty object or only have optional parameters giving an empty object for d will still trow an error at runtime.
+## TypeScript pitfalls
+
+* If you do not give a `d` object in `create` and only set some keys with `set`, `get` can return a session whose `d` object does not have all properties of the type.
+* `set` lets you delete (set to `null`) only optional keys of the type.
+* If you use `Record<string, ...>` as the generic type, you cannot delete properties with `set`. If you do not have a more specific type, use `any` and cast the returned objects.
+* An empty `d` object (`{}`) is rejected at runtime, also when the type allows it (a type with only optional keys, or an empty type).
 
 ## CHANGELOG
 
@@ -403,17 +456,6 @@ If you run a Redis server and currently use Amazon SQS or a similar message queu
 * Optional **RESTful interface** via [REST-rsmq](https://github.com/smrchy/rest-rsmq)
 * [and more...](https://github.com/smrchy/rsmq)
 
-
-### [Redis-Tagging](https://github.com/smrchy/redis-tagging)
-
-A Node.js helper library to make tagging of items in any legacy database (SQL or NoSQL) easy and fast. Redis is used to store tag-item associations and to allow fast queries and paging over large sets of tagged items.
-
-* **Maintains order** of tagged items
-* **Unions** and **intersections** while maintaining the order
-* Counters for each tag
-* **Fast paging** over results with `limit` and `offset`
-* Optional **RESTful interface** via [REST-tagging](https://github.com/smrchy/rest-tagging)
-* [Read more...](https://github.com/smrchy/redis-tagging)
 
 ## The MIT License (MIT)
 
