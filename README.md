@@ -30,6 +30,9 @@ const RedisSessions = require("redis-sessions");
 
 // The 4.0.0 form still works
 const RedisSessions = require("redis-sessions").default;
+
+// Named export
+import { RedisSessions } from "redis-sessions";
 ```
 
 ### Redis connection errors
@@ -46,7 +49,7 @@ If no `error` listener is attached, the errors are ignored. They do not stop the
 
 ### Validation errors
 
-Invalid parameters reject the promise with a `RedisSessionsError` (extends `Error`). `name` and `code` are `missingParameter`, `invalidFormat` or `invalidValue`.
+Invalid parameters reject the promise with a `RedisSessionsError` (extends `Error`). `name` and `code` are `missingParameter`, `invalidFormat` or `invalidValue`. The code `connectionTimeout` is used with the `readyTimeout` option.
 
 ```javascript
 import RedisSessions, { RedisSessionsError } from "redis-sessions";
@@ -121,6 +124,10 @@ import RedisSessions from "redis-sessions";
 // `wipe`: *optional* Default: `600`. The interval in seconds after which expired sessions are wiped. Values below `10` are set to `10`. Set to `0` to disable.
 // `cachetime` (Number) *optional* Default: `0`. Number of seconds to cache sessions in memory. `0` = no cache.
 // `cachemax` (Number) *optional* Default: `5000`. Maximum number of sessions stored in the cache.
+// `client` *optional* Use an existing node-redis client (see "Use your own Redis client").
+// `readyTimeout` (Number) *optional* Max. time in ms that a call waits for the first connection. Default: no limit.
+// `expireMargin` (Number) *optional* Sets a Redis EXPIRE of `ttl + expireMargin` seconds on each session. Default: off.
+// `wipeLock` (Boolean) *optional* Only one instance per namespace runs the cleanup in each interval. Default: `false`.
 const rs = new RedisSessions<{
   foo: string;
   unread_msgs?: number;
@@ -419,6 +426,47 @@ Close the Redis connections, stop the cleanup of expired sessions and clear the 
 
 await rs.quit();
 ```
+
+With `await using`, `quit()` is called automatically at the end of the block:
+
+```typescript
+{
+  await using rs = new RedisSessions();
+  await rs.ping();
+} // connections are closed here
+```
+
+### Sessions of one app
+
+`rs.app()` returns a helper with the same methods, without the `app` parameter:
+
+```typescript
+const sessions = rs.app("myapp");
+
+const { token } = await sessions.create({ id: "user1001", ip: "192.168.22.58" });
+const session = await sessions.get({ token });
+await sessions.set({ token, d: { unread_msgs: 3 } });
+await sessions.killsoid({ id: "user1001" });
+```
+
+### Use your own Redis client
+
+Give an existing [node-redis](https://github.com/redis/node-redis) client with the `client` option, for example to share a connection or to use special connection settings. If the client is not connected, redis-sessions connects it. `quit()` does not close your client. With the cache on, redis-sessions uses a duplicate of your client for the cache messages and closes this duplicate in `quit()`.
+
+```typescript
+import { createClient } from "redis";
+
+const client = createClient({ url: "rediss://redis.example.com:6380" });
+const rs = new RedisSessions({ client });
+```
+
+The client must use the default type mapping (strings, not buffers). RESP2 and RESP3 are both supported.
+
+### More options
+
+* **`readyTimeout`**: by default, calls wait until Redis is reachable. With `readyTimeout: 5000`, a call is rejected after 5 s without a connection, with a `RedisSessionsError` (code `connectionTimeout`).
+* **`wipeLock`**: by default, each instance runs its own cleanup of expired sessions. With `wipeLock: true`, only one instance per namespace runs it in each interval (Redis key `{namespace}:wipelock`).
+* **`expireMargin`**: by default, only the cleanup deletes expired sessions. With `expireMargin: 3600`, each session hash also gets a Redis `EXPIRE` of `ttl + 3600` seconds. This helps if no instance runs the cleanup. Do not use it if other clients (for example other platforms) extend sessions in Redis, because they do not refresh the `EXPIRE`.
 
 ## Tests
 

@@ -1,6 +1,11 @@
-export type RedisSessionsErrorCode = "missingParameter" | "invalidFormat" | "invalidValue";
+/**
+ * Error codes:
+ * - `missingParameter`, `invalidFormat`, `invalidValue`: invalid input.
+ * - `connectionTimeout`: no connection to Redis within `readyTimeout`.
+ */
+export type RedisSessionsErrorCode = "missingParameter" | "invalidFormat" | "invalidValue" | "connectionTimeout";
 
-/** Validation error. `name` and `code` are the error code, `message` is the text for humans. */
+/** Error of redis-sessions. `name` and `code` are the error code, `message` is the text for humans. */
 export class RedisSessionsError extends Error {
 	public readonly code: RedisSessionsErrorCode;
 

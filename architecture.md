@@ -22,6 +22,7 @@ The data model in Redis is simple and documented. Other platforms (Python, PHP, 
 | Path | Content |
 |---|---|
 | `src/index.ts` | Class `RedisSessions`: connections, public methods, Redis commands, wiper. Public exports and the CommonJS interop. |
+| `src/app.ts` | `RedisSessionsApp`: helper for one app (`rs.app("myapp")`). |
 | `src/types.ts` | Public types: `RedisSessionsOptions`, `Session`, `SetData`, `SessionDataShape`, `SessionValue`. |
 | `src/errors.ts` | `RedisSessionsError` and the error messages. |
 | `src/validation.ts` | Input validation (regexes, `ttl`, `deltaTime`, `d`). |
@@ -31,6 +32,7 @@ The data model in Redis is simple and documented. Other platforms (Python, PHP, 
 | `src/util.ts` | Small helpers (`omitKeys`, `splitAtFirstColon`, `now`). |
 | `test/api.test.ts` | API tests. Each test uses its own app, so the tests do not depend on each other. Test clock instead of real waits. |
 | `test/fixes.test.ts` | Regression tests for the findings of the code review. |
+| `test/features.test.ts` | Tests for the features of 5.2 (own client, app helper, `await using`, `readyTimeout`, `expireMargin`, `wipeLock`). |
 | `test/outage.test.ts` | Starts its own `redis-server`, stops it while the app runs and starts it again. |
 | `test/helpers.ts` | Test clock, unique app names, Redis cleanup. |
 | `dist/` | Build output of `src/` (`tsc -p tsconfig.json`). Not in Git. Goes into the npm package. |
@@ -67,7 +69,7 @@ flowchart LR
 | Component | Job |
 |---|---|
 | Main client | Sends all commands. Most write paths use one `MULTI` block per operation. |
-| Wiper timer | Deletes expired sessions. Each instance runs its own timer. `wipe: 0` turns it off. |
+| Wiper timer | Deletes expired sessions. Each instance runs its own timer. `wipe: 0` turns it off. With `wipeLock`, only the instance that gets the lock wipes in an interval. |
 | LRU cache | Keeps copies of `get()` results in process memory, max. `cachemax` entries. See section 7. |
 | Subscriber client | Listens on the channel `{ns}cache`. Each message removes one entry from the LRU cache. |
 
@@ -89,10 +91,11 @@ stateDiagram-v2
 ```
 
 - The constructor creates the clients, adds an `error` listener to each, and starts `connect()` at once. It stores the promise (`toConnect`).
-- Each public method calls `ready()`. It waits for the first connection. While Redis cannot be reached, the calls wait.
+- Each public method calls `ready()`. It waits for the first connection. While Redis cannot be reached, the calls wait. With `readyTimeout`, they are rejected after that time (`RedisSessionsError`, code `connectionTimeout`).
+- With the `client` option, redis-sessions uses that client. If it is not open, redis-sessions connects it. If somebody else connects it, redis-sessions waits for its `ready` event. The cache subscriber is a `duplicate()` of the client.
 - The subscriber connects in the same way (`toSubscribe`). Methods that publish cache invalidations call `subscriberReady()`, so that no invalidation message gets lost.
 - Errors go to the `error` listeners of the instance. Without a listener, they are ignored. node-redis connects again by itself.
-- `quit()` stops the wiper, clears the cache and closes both clients. A connected client is closed with `close()` (pending commands finish). A client that is not connected is destroyed, because a close would never end. Calls that still wait in `ready()` are then rejected with `The client is closed`.
+- `quit()` stops the wiper, clears the cache and closes both clients (an own client from the `client` option is not closed; only the error listener of redis-sessions is removed from it). `Symbol.asyncDispose` calls `quit()`, for `await using`. A connected client is closed with `close()` (pending commands finish). A client that is not connected is destroyed, because a close would never end. Calls that still wait in `ready()` are then rejected with `The client is closed`.
 
 ### 3.2 Client options
 
@@ -106,6 +109,10 @@ stateDiagram-v2
 | `wipe` | `600` | Wiper interval in seconds. Minimum 10. `0` turns the wiper off. |
 | `cachetime` | `0` | Cache time in seconds. `0` = no cache. |
 | `cachemax` | `5000` | Maximum number of cached sessions. |
+| `client` | — | Existing node-redis client (RESP2 or RESP3, default type mapping). `host`, `port` and `options` are then ignored. |
+| `readyTimeout` | no limit | Max. time in ms that a call waits for the first connection. |
+| `expireMargin` | off | Each write sets `EXPIRE ttl + expireMargin` on the session hash. |
+| `wipeLock` | `false` | Only one instance per namespace wipes in each interval (lock key `{ns}wipelock`). |
 
 ## 4. Redis data model
 
@@ -141,7 +148,9 @@ Fields of the session hash:
 | `d` | Custom data as a JSON string. Flat object, values are string, number or boolean. |
 | `no_resave` | `1` if the session must not be extended on access. |
 
-Important: the keys have no Redis `EXPIRE`. Only the wiper deletes expired sessions. This is deliberate: other clients extend sessions through this data model and do not know about an `EXPIRE` (code review M7).
+Important: by default, the keys have no Redis `EXPIRE`. Only the wiper deletes expired sessions. This is deliberate: other clients extend sessions through this data model and do not know about an `EXPIRE` (code review M7). The opt-in option `expireMargin` sets an `EXPIRE` of `ttl + expireMargin` on the session hash at each write (create, get with stats update, set). The index entries stay until the wiper removes them.
+
+With `wipeLock`, the key `{ns}wipelock` (string, `PX` = wipe interval − 1 s) holds the id of the instance that wipes in the current interval.
 
 Members that contain the `id` (`{token}:{id}`, `{app}:{token}:{id}`) are split at the first `:` only. `app` and `token` never contain `:`.
 
@@ -160,7 +169,7 @@ Members that contain the `id` (`{token}:{id}`, `{app}:{token}:{id}`) are split a
 
 ### 5.3 Wiper
 
-Every `wipe` seconds, each instance reads all members of `{ns}SESSIONS` with score `<= now` and calls `_kill()` for each, in parallel batches of 100. A wipe does not start while the last one still runs. Errors go to the `error` event. The timer is `unref()`-ed: it does not keep the process alive by itself.
+Every `wipe` seconds, each instance reads all members of `{ns}SESSIONS` with score `<= now` and calls `_kill()` for each, in parallel batches of 100. With `wipeLock`, a wipe first tries `SET {ns}wipelock <instance id> NX PX`; if another instance holds the lock, this instance skips the interval. A wipe does not start while the last one still runs. Errors go to the `error` event. The timer is `unref()`-ed: it does not keep the process alive by itself.
 
 ## 6. Flows
 
@@ -259,7 +268,10 @@ Validation errors are `RedisSessionsError` objects (extends `Error`). `name` and
 
 - `RedisSessions<SessionData>`: the generic types the `d` object.
 - `set()` accepts `null` only for optional keys of `SessionData` (type `SetData<T>`).
-- Exported types: `RedisSessionsOptions`, `Session<T>`, `RedisSessionsErrorCode`. The class is the default export and extends `EventEmitter`. `RedisSessionsError` is a named export.
+- Exported types: `RedisSessionsOptions`, `Session<T>`, `SetData<T>`, `SessionDataShape`, `SessionValue`, `RedisSessionsErrorCode`, `RedisSessionsClient`, `RedisSessionsEvents`.
+- Exported values: the class `RedisSessions` (default and named export), `RedisSessionsError`, `RedisSessionsApp`.
+- The class extends `EventEmitter<RedisSessionsEvents>`: only the `error` event exists, and its listener gets an `Error`.
+- `RedisSessionsClient` is `RedisClientType<any, any, any, any, any>`. node-redis client types are invariant in their generics, so a narrower type would reject normal clients in some consumer configurations (tested with `exactOptionalPropertyTypes` on and off).
 - All public methods have explicit return types. `get()` still accepts the internal flags `_noupdate` and `_nocache` for compatibility (`@deprecated`). The module itself uses the private `_get()`.
 - The output is CommonJS. `module.exports` is the class, and the class has the properties `default` (itself), `RedisSessionsError` and `__esModule`. So `require()`, `require().default`, and `import ... from` (TypeScript, bundlers, plain Node.js ESM) all give the class. The named import `{ RedisSessionsError }` works in all these forms.
 
@@ -290,7 +302,7 @@ Runtime dependencies: `redis` (node-redis 6) and `lru-cache` 11.
 
 See [`_docs/ai/20261202_code review.md`](_docs/ai/20261202_code%20review.md) for all findings and their status. All critical, high and medium findings are fixed or partly fixed. Open items:
 
-- No Redis `EXPIRE` on session keys. Without a running wiper, expired sessions stay in Redis (M7, deliberate).
-- Each instance runs its own wiper (M7).
+- No Redis `EXPIRE` on session keys by default. Without a running wiper, expired sessions stay in Redis (M7, deliberate). Opt-in: `expireMargin`.
+- Each instance runs its own wiper by default (M7). Opt-in: `wipeLock`.
 - The `id` length is not limited, for compatibility (H1).
 - `ttl: 0` is accepted and there is no maximum `ttl` (L1). `ip` is limited to 39 characters (L3). `killall` uses one large `MULTI` (L4). `soid`/`soapp` do not return tokens (L8, deliberate). These stay for compatibility.

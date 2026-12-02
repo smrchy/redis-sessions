@@ -1,6 +1,21 @@
 # CHANGELOG
 
-## Unreleased (planned: 5.1.0)
+## Unreleased (planned: 5.2.0)
+
+New features. All of them are additive or opt-in. Without the new options, the behavior is the same as in 5.1.
+
+* `rs.app("myapp")` returns a helper with the same methods, without the `app` parameter.
+* `client` option: use an existing node-redis client (RESP2 or RESP3). `quit()` does not close it.
+* `await using rs = new RedisSessions()` closes the connections at the end of the block (`Symbol.asyncDispose`).
+* `readyTimeout` option: max. time that a call waits for the first connection. New error code `connectionTimeout`.
+* `expireMargin` option: Redis `EXPIRE` on the session hashes as a safety net. Default: off.
+* `wipeLock` option: only one instance per namespace runs the cleanup in each interval. Default: off.
+* Named export `RedisSessions` (next to the default export), and `RedisSessionsApp`.
+* Typed events: `rs.on("error", (err) => …)` is type-checked (`RedisSessionsEvents`).
+* TSDoc comments on the full public API, for better hints in the editor.
+* New exported types: `RedisSessionsClient`, `RedisSessionsEvents`.
+
+## 5.1.0
 
 Base work for the next versions. No change in behavior.
 
